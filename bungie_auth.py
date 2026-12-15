@@ -1,4 +1,3 @@
-import datetime
 import http.server
 import json
 import os
@@ -8,10 +7,6 @@ import time
 import urllib.parse
 import webbrowser
 import requests
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
 from dotenv import load_dotenv
 
 BASE_DIR = (
@@ -19,6 +14,8 @@ BASE_DIR = (
     if getattr(sys, "frozen", False)
     else os.path.dirname(os.path.abspath(__file__))
 )
+BUNDLE_DIR = getattr(sys, "_MEIPASS", BASE_DIR)
+
 load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
 
 PUBLIC_CLIENT_ID = "57593"
@@ -28,8 +25,8 @@ CLIENT_ID = os.getenv("BUNGIE_CLIENT_ID", PUBLIC_CLIENT_ID).strip()
 API_KEY = os.getenv("BUNGIE_API_KEY", PUBLIC_API_KEY).strip()
 
 TOKEN_FILE = os.path.join(BASE_DIR, "bungie_tokens.json")
-CERT_FILE = os.path.join(BASE_DIR, "localhost.pem")
-KEY_FILE = os.path.join(BASE_DIR, "localhost-key.pem")
+CERT_FILE = os.path.join(BUNDLE_DIR, "localhost.pem")
+KEY_FILE = os.path.join(BUNDLE_DIR, "localhost-key.pem")
 
 HOST = "https://www.bungie.net"
 AUTH_URL = HOST + "/en/OAuth/Authorize"
@@ -68,7 +65,6 @@ def ensure_local_ssl_cert():
         f.write(cert.public_bytes(serialization.Encoding.PEM))
 
 def wait_for_oauth_code(port: int = 8080) -> str:
-    ensure_local_ssl_cert()
     captured_code = None
 
     class CallbackHandler(http.server.BaseHTTPRequestHandler):
