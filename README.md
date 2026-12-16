@@ -4,6 +4,16 @@ A live, per-encounter **Destiny 2 Dungeon & Loadout Randomizer** built with Pyth
 
 ---
 
+## 🌐 Live Web App (No Download Required)
+
+Use the hosted version directly in your browser—supports both **Solo** runs and **3-Player Fireteam Sync** lobbies:
+
+👉 **[Launch Destiny 2 Dungeon & Build Randomizer](https://hatworks.net)**
+
+*(Prefer running locally on your own PC without an internet host? Download the standalone Windows `.exe` from the [Latest Release](../../releases/latest).)*
+
+---
+
 ## Features
 
 * **Bungie.net OAuth2 Integration:** Syncs your characters, Vault, unequipped inventory, and unlocked/pullable Collections items automatically.
@@ -42,7 +52,7 @@ Get-FileHash .\D2_Dungeon_Randomizer_v1.2.exe -Algorithm SHA256
 
 ## Self-Hosting Fireteam Sync (Multi-User Web Mode)
 
-To host a shared Fireteam Sync server for teammates over the internet (e.g., behind a reverse proxy or Cloudflare Tunnel):
+To host your own shared Fireteam Sync server for teammates over the internet (e.g., behind a reverse proxy or Cloudflare Tunnel):
 
 1. In the [Bungie.net Developer Portal](https://bungie.net), set your application's **Redirect URL** to your public HTTPS domain (including the trailing slash), such as:
    ```text
@@ -90,7 +100,7 @@ To host a shared Fireteam Sync server for teammates over the internet (e.g., beh
 To compile your own Windows executable using PyInstaller:
 ```powershell
 pip install pyinstaller
-pyinstaller --onefile --clean --name "D2_Dungeon_Randomizer_v1.2" `
+python -m PyInstaller --onefile --clean --name "D2_Dungeon_Randomizer_v1.2" `
   --add-data "app.py;." `
   --add-data "bungie_auth.py;." `
   --add-data "bungie_api.py;." `
