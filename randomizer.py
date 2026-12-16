@@ -452,7 +452,17 @@ def roll_encounter(
     }
 
 
-def roll_random_dungeon(exclude: str | None = None) -> tuple[str, list[str]]:
-    choices = [d for d in DUNGEONS.keys() if d != exclude] or list(DUNGEONS.keys())
+def roll_random_dungeon(
+    exclude: str | None = None,
+    completed_dungeons: set[str] | list[str] | None = None,
+) -> tuple[str, list[str], bool]:
+    cleared = set(completed_dungeons or [])
+    uncleared_pool = [d for d in DUNGEONS.keys() if d not in cleared and d != exclude]
+
+    if not uncleared_pool:
+        uncleared_pool = [d for d in DUNGEONS.keys() if d != exclude]
+
+    all_cleared = len(cleared) >= len(DUNGEONS)
+    choices = uncleared_pool or list(DUNGEONS.keys())
     dungeon_name = random.choice(choices)
-    return dungeon_name, DUNGEONS[dungeon_name]
+    return dungeon_name, DUNGEONS[dungeon_name], all_cleared

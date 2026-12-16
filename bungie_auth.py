@@ -24,6 +24,9 @@ PUBLIC_API_KEY = "0590de51a8e04a39bc5a264446c1547f"
 CLIENT_ID = os.getenv("BUNGIE_CLIENT_ID", PUBLIC_CLIENT_ID).strip()
 API_KEY = os.getenv("BUNGIE_API_KEY", PUBLIC_API_KEY).strip()
 
+WEB_MODE = os.getenv("BUNGIE_WEB_MODE", "0").strip().lower() in ("1", "true", "yes")
+WEB_REDIRECT_URI = os.getenv("BUNGIE_REDIRECT_URI", "https://d2dungeonrando.hatworks.net").strip()
+
 TOKEN_FILE = os.path.join(BASE_DIR, "bungie_tokens.json")
 CERT_FILE = os.path.join(BUNDLE_DIR, "localhost.pem")
 KEY_FILE = os.path.join(BUNDLE_DIR, "localhost-key.pem")
@@ -32,37 +35,86 @@ HOST = "https://www.bungie.net"
 AUTH_URL = HOST + "/en/OAuth/Authorize"
 TOKEN_URL = HOST + "/Platform/App/OAuth/token/"
 
+
 def get_api_key() -> str:
     if not API_KEY:
         raise RuntimeError("BUNGIE_API_KEY is missing.")
     return API_KEY
 
-def ensure_local_ssl_cert():
-    if os.path.exists(CERT_FILE) and os.path.exists(KEY_FILE):
-        return
 
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(subject)
-        .issuer_name(issuer)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(datetime.datetime.now(datetime.timezone.utc))
-        .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=3650))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
-        .sign(key, hashes.SHA256())
+def is_web_mode() -> bool:
+    return WEB_MODE
+
+
+def get_web_auth_url(state: str = "fireteam") -> str:
+    params = {
+        "client_id": CLIENT_ID,
+        "response_type": "code",
+        "redirect_uri": WEB_REDIRECT_URI,
+        "state": state,
+    }
+    return f"{AUTH_URL}?{urllib.parse.urlencode(params)}"
+
+
+def _exchange_code(code: str, include_redirect_uri: bool = False) -> dict:
+    payload = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "client_id": CLIENT_ID,
+    }
+    if include_redirect_uri:
+        payload["redirect_uri"] = WEB_REDIRECT_URI
+
+    resp = requests.post(
+        TOKEN_URL,
+        data=payload,
+        headers={
+            "X-API-Key": get_api_key(),
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        timeout=15,
     )
+    resp.raise_for_status()
+    tokens = resp.json()
+    tokens["obtained_at"] = time.time()
+    return tokens
 
-    with open(KEY_FILE, "wb") as f:
-        f.write(key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.TraditionalOpenSSL,
-            encryption_algorithm=serialization.NoEncryption(),
-        ))
-    with open(CERT_FILE, "wb") as f:
-        f.write(cert.public_bytes(serialization.Encoding.PEM))
+
+def _refresh_tokens(refresh_token: str) -> dict:
+    resp = requests.post(
+        TOKEN_URL,
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "client_id": CLIENT_ID,
+        },
+        headers={
+            "X-API-Key": get_api_key(),
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        timeout=15,
+    )
+    resp.raise_for_status()
+    tokens = resp.json()
+    tokens["obtained_at"] = time.time()
+    return tokens
+
+
+def handle_web_oauth_callback() -> dict | None:
+    import streamlit as st
+
+    if "bungie_tokens" in st.session_state:
+        return st.session_state["bungie_tokens"]
+
+    code = st.query_params.get("code")
+    if code:
+        tokens = _exchange_code(code, include_redirect_uri=False)
+        st.session_state["bungie_tokens"] = tokens
+        st.query_params.clear()
+        st.rerun()
+
+    return None
+
 
 def wait_for_oauth_code(port: int = 8080) -> str:
     captured_code = None
@@ -98,6 +150,7 @@ def wait_for_oauth_code(port: int = 8080) -> str:
     server.server_close()
     return captured_code
 
+
 def authorize_new_user() -> dict:
     params = {
         "client_id": CLIENT_ID,
@@ -107,28 +160,31 @@ def authorize_new_user() -> dict:
     webbrowser.open(url)
 
     code = wait_for_oauth_code(port=8080)
-
-    resp = requests.post(
-        TOKEN_URL,
-        data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "client_id": CLIENT_ID,
-        },
-        headers={
-            "X-API-Key": get_api_key(),
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
-    )
-    resp.raise_for_status()
-    tokens = resp.json()
-    tokens["obtained_at"] = time.time()
+    tokens = _exchange_code(code, include_redirect_uri=False)
 
     with open(TOKEN_FILE, "w", encoding="utf-8") as f:
         json.dump(tokens, f, indent=2)
     return tokens
 
+
 def get_valid_access_token() -> str:
+    if WEB_MODE:
+        import streamlit as st
+
+        tokens = st.session_state.get("bungie_tokens")
+        if not tokens:
+            raise RuntimeError("User is not authenticated in this browser session.")
+
+        if time.time() > tokens["obtained_at"] + tokens["expires_in"] - 60:
+            if "refresh_token" in tokens:
+                tokens = _refresh_tokens(tokens["refresh_token"])
+                st.session_state["bungie_tokens"] = tokens
+            else:
+                del st.session_state["bungie_tokens"]
+                raise RuntimeError("Session expired. Please log in again.")
+
+        return tokens["access_token"]
+
     try:
         with open(TOKEN_FILE, "r", encoding="utf-8") as f:
             tokens = json.load(f)
@@ -137,21 +193,7 @@ def get_valid_access_token() -> str:
 
     if time.time() > tokens["obtained_at"] + tokens["expires_in"] - 60:
         if "refresh_token" in tokens:
-            resp = requests.post(
-                TOKEN_URL,
-                data={
-                    "grant_type": "refresh_token",
-                    "refresh_token": tokens["refresh_token"],
-                    "client_id": CLIENT_ID,
-                },
-                headers={
-                    "X-API-Key": get_api_key(),
-                    "Content-Type": "application/x-www-form-urlencoded",
-                },
-            )
-            resp.raise_for_status()
-            tokens = resp.json()
-            tokens["obtained_at"] = time.time()
+            tokens = _refresh_tokens(tokens["refresh_token"])
             with open(TOKEN_FILE, "w", encoding="utf-8") as f:
                 json.dump(tokens, f, indent=2)
         else:
