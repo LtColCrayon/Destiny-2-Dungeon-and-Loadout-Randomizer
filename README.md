@@ -8,7 +8,7 @@ A live, per-encounter **Destiny 2 Dungeon & Loadout Randomizer** built with Pyth
 
 Use the hosted version directly in your browser—supports both **Solo** runs and **3-Player Fireteam Sync** lobbies:
 
-👉 **[Launch Destiny 2 Dungeon & Build Randomizer](https://hatworks.net)**
+👉 **[Launch Destiny 2 Dungeon & Build Randomizer](https://d2dungeonrando.hatworks.net)**
 
 *(Prefer running locally on your own PC without an internet host? Download the standalone Windows `.exe` from the [Latest Release](../../releases/latest).)*
 
