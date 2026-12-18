@@ -17,11 +17,13 @@ Use the hosted version directly in your browser—supports both **Solo** runs an
 ## Features
 
 * **Bungie.net OAuth2 Integration:** Syncs your characters, Vault, unequipped inventory, and unlocked/pullable Collections items automatically.
+* **One-Click '/invite' Copy Boxes:** Copy '/invite BungieName#1234' commands directly from the sidebar or Fireteam Sync cards.
 * **Fireteam Sync (Multiplayer Lobbies):** Host or join a shared Fireteam room (up to 3 Guardians) over the internet with optional custom room names, passwords, host kick controls, and live 3-second encounter/build syncing.
 * **Persistent Dungeon & Encounter Tracking:** Automatically saves completed encounters and full dungeon clears to `progress_save.json` and excludes already-cleared dungeons from random rolls until all 11 dungeons are completed.
 * **Vault vs. Collections Tagging:** Marks whether each rolled weapon or armor piece is **Already in Vault / Inventory** or needs to be pulled in-game—complete with the exact **Collections menu path** (e.g., `Weapons > Kinetic > Hand Cannons`).
 * **Per-Encounter Progression:** Roll a random dungeon (all 11 dungeons from *The Shattered Throne* through *Equilibrium*) or pick one manually, then generate fresh builds as you advance through each encounter.
 * **Full Subclass Randomization:** Rolls Element (Solar, Void, Arc, Stasis, Strand, Prismatic), Super, Class Ability, Jump, Grenade, Melee, 2 Aspects, and the exact valid number of **Fragments** granted by your rolled Aspects.
+* **Per-Member Class & Subclass Preferences:** Fireteam lobby can set their own class and subclass independent of the Host.
 * **Customizable Rules & Slot Locks:**
   * Choose between **Dungeon + Build** or **Dungeon Only** modes.
   * Lock your character class or randomize between Titan, Hunter, and Warlock.
@@ -29,14 +31,16 @@ Use the hosted version directly in your browser—supports both **Solo** runs an
   * Toggle **Double Primary / Double Special** weapons on or off.
   * Enforces Destiny 2's **1 Exotic Weapon + 1 Exotic Armor** limit automatically.
   * **Individual Lock Toggles:** Lock any rolled weapon, armor piece, or subclass to keep it across encounter rerolls (works independently per teammate in Fireteam Sync).
+  * **Gear Source Filters:** Filter Weapons and Armor independently by Vault/Inventory Only, Collections Only, or Both.
+  * **Item Restrictions & Used-Item Blocking:** Exclude items under Collections->Flair, ban specific named items via a searchable blocklist, and toggle Block Used Items so rolled gear isn't repeated.
 
 ---
 
 ## Quick Start (Windows `.exe` Release — Solo Mode)
 
-1. Download **`D2_Dungeon_Randomizer_v1.2.exe`** from the [Releases](../../releases) page.
+1. Download **`D2_Dungeon_Randomizer_v1.3.exe`** from the [Releases](../../releases) page.
 2. Place the `.exe` in its own dedicated folder (it will create `manifest_cache/`, `bungie_tokens.json`, and `progress_save.json` in that folder on first run).
-3. Double-click **`D2_Dungeon_Randomizer_v1.2.exe`**.
+3. Double-click **`D2_Dungeon_Randomizer_v1.3.exe`**.
 4. Your browser will open to Bungie.net—sign in and click **Approve**.
    * *Note:* When redirected to `https://localhost:8080/callback`, your browser may display a security warning for the local self-signed SSL certificate. Click **Advanced -> Proceed to localhost (unsafe)** once to complete authorization.
 5. Once authorized, the Streamlit interface will open automatically at `http://localhost:8501`.
@@ -45,7 +49,7 @@ Use the hosted version directly in your browser—supports both **Solo** runs an
 You can verify the integrity of your downloaded executable in PowerShell against the **SHA-256** hash listed on the Release page:
 
 ```powershell
-Get-FileHash .\D2_Dungeon_Randomizer_v1.2.exe -Algorithm SHA256
+Get-FileHash .\D2_Dungeon_Randomizer_v1.3.exe -Algorithm SHA256
 ```
 
 ---
@@ -58,12 +62,12 @@ To host your own shared Fireteam Sync server for teammates over the internet (e.
    ```text
    https://example.com
    ```
-2. Create a `.env` file in the same folder as `D2_Dungeon_Randomizer_v1.2.exe`:
+2. Create a `.env` file in the same folder as `D2_Dungeon_Randomizer_v1.3.exe`:
    ```env
    BUNGIE_WEB_MODE=1
    BUNGIE_REDIRECT_URI=https://example.com
    ```
-3. Double-click **`D2_Dungeon_Randomizer_v1.2.exe`** (or run `.\D2_Dungeon_Randomizer_v1.2.exe --web` in PowerShell). Streamlit will start in headless reverse-proxy mode on `http://127.0.0.1:8501` and isolate each teammate's OAuth session in browser memory.
+3. Double-click **`D2_Dungeon_Randomizer_v1.2.exe`** (or run `.\D2_Dungeon_Randomizer_v1.3.exe --web` in PowerShell). Streamlit will start in headless reverse-proxy mode on `http://127.0.0.1:8501` and isolate each teammate's OAuth session in browser memory.
 
 ---
 
@@ -100,7 +104,7 @@ To host your own shared Fireteam Sync server for teammates over the internet (e.
 To compile your own Windows executable using PyInstaller:
 ```powershell
 pip install pyinstaller
-python -m PyInstaller --onefile --clean --name "D2_Dungeon_Randomizer_v1.2" `
+python -m PyInstaller --onefile --clean --name "D2_Dungeon_Randomizer_v1.3" `
   --add-data "app.py;." `
   --add-data "bungie_auth.py;." `
   --add-data "bungie_api.py;." `
