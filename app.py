@@ -11,7 +11,9 @@ from bungie_api import get_primary_destiny_account, fetch_profile_data, get_pull
 from manifest import CLASS_MAP, ensure_manifest_updated, build_pullable_gear_pool
 from randomizer import (
     DUNGEONS,
+    SUBCLASS_ELEMENTS,
     RandomizerConfig,
+    extract_roll_item_hashes,
     get_owned_item_hashes,
     filter_pool_for_character,
     roll_encounter,
@@ -45,23 +47,15 @@ def load_user_profile_and_pools(access_token: str) -> tuple[str, str, dict]:
     m_type, m_id = get_primary_destiny_account(access_token)
     profile = fetch_profile_data(access_token, m_type, m_id)
 
-    display_name = f"Guardian_{m_id[-4:]}"
-    try:
-        user_resp = requests.get(
-            "https://bungie.net/Platform/User/GetMembershipsForCurrentUser/",
-            headers={"X-API-Key": get_api_key(), "Authorization": f"Bearer {access_token}"},
-            timeout=10,
-        )
-        if user_resp.ok:
-            bnet = user_resp.json().get("Response", {}).get("bungieNetUser", {})
-            g_name = bnet.get("cachedBungieGlobalDisplayName")
-            g_code = bnet.get("cachedBungieGlobalDisplayNameCode")
-            if g_name and g_code:
-                display_name = f"{g_name}#{g_code:04d}"
-            elif g_name:
-                display_name = g_name
-    except Exception:
-        pass
+    user_info = profile.get("profile", {}).get("data", {}).get("userInfo", {})
+    g_name = user_info.get("bungieGlobalDisplayName")
+    g_code = user_info.get("bungieGlobalDisplayNameCode")
+    if g_name and g_code:
+        display_name = f"{g_name}#{g_code:04d}"
+    elif g_name:
+        display_name = g_name
+    else:
+        display_name = f"Guardian_{m_id[-4:]}"
 
     pools_by_rarity = {r: {} for r in ("Legendary", "Rare", "Uncommon", "Common")}
     for char_id, char_info in profile["characters"]["data"].items():
@@ -79,6 +73,15 @@ def load_user_profile_and_pools(access_token: str) -> tuple[str, str, dict]:
 
     return m_id, display_name, pools_by_rarity
 
+def get_all_unique_item_names(pools_by_rarity: dict) -> list[str]:
+    names = set()
+    common_pools = pools_by_rarity.get("Common", {})
+    for class_pool in common_pools.values():
+        for slot_items in class_pool.values():
+            for item in slot_items:
+                if item.get("name"):
+                    names.add(item["name"])
+    return sorted(names)
 
 def render_item_card(slot: str, item: dict | None, key_prefix: str = "", allow_lock: bool = True):
     with st.container(border=True):
@@ -148,6 +151,8 @@ if "dungeon_name" not in st.session_state:
 if "locked_slots" not in st.session_state:
     st.session_state.locked_slots = {}
 
+if "used_item_hashes" not in st.session_state:
+    st.session_state.used_item_hashes = set()
 
 def get_locked_items() -> dict:
     locked = {}
@@ -196,6 +201,8 @@ is_lobby_host = bool(active_lobby and active_lobby["host_id"] == member_id)
 disable_rules_for_guest = bool(active_lobby and not is_lobby_host)
 with st.sidebar:
     st.caption(f"Logged in as **{display_name}**")
+    st.caption("One-click copy '/invite':")
+    st.code(f"/invite {display_name}", language=None)
     st.header("Fireteam Sync")
 
     if not active_lobby:
@@ -257,6 +264,19 @@ with st.sidebar:
         disabled=dungeon_only or (class_mode == "random") or disable_rules_for_guest,
     )
 
+    sub_mode_choice = st.radio(
+        "Subclass Element",
+        options=["Random Subclass", "Set Subclass"],
+        index=0,
+        disabled=dungeon_only or disable_rules_for_guest,
+    )
+    subclass_mode = "set" if sub_mode_choice == "Set Subclass" else "random"
+    selected_subclass = st.selectbox(
+        "Select Subclass",
+        options=SUBCLASS_ELEMENTS,
+        disabled=dungeon_only or (subclass_mode == "random") or disable_rules_for_guest,
+    )
+
     st.divider()
 
     scope_label = st.selectbox(
@@ -315,6 +335,52 @@ with st.sidebar:
     )
 
     st.divider()
+    st.subheader("Gear Filters")
+
+    source_options = {
+        "Both (Vault + Collections)": "both",
+        "Vault / Inventory Only": "vault",
+        "Collections Only": "collections",
+    }
+    wep_source_label = st.selectbox(
+        "Weapon Source",
+        options=list(source_options.keys()),
+        disabled=dungeon_only or disable_rules_for_guest,
+    )
+    arm_source_label = st.selectbox(
+        "Armor Source",
+        options=list(source_options.keys()),
+        disabled=dungeon_only or disable_rules_for_guest,
+    )
+    weapon_source = source_options[wep_source_label]
+    armor_source = source_options[arm_source_label]
+
+    restrict_flair = st.toggle(
+        "Restrict Flair Items",
+        value=True,
+        disabled=dungeon_only or disable_rules_for_guest,
+        help="Excludes items catergorized under Flair in Collections.",
+    )
+    block_used_items = st.toggle(
+        "Block Used Items",
+        value=False,
+        disabled=dungeon_only or disable_rules_for_guest,
+        help="Prevents already-rolled weapons and armor from rolling again until cleared.",
+    )
+    if st.button("Reset Used Items History", use_container_width=True):
+        st.session_state.used_item_hashes = set()
+        if active_lobby_code:
+            hub.reset_member_used_items(active_lobby_code, member_id)
+        st.toast("Used items history cleared!")
+
+    blocked_items_list = st.multiselect(
+        "Restrict Specific Items",
+        options=get_all_unique_item_names(pools_by_rarity),
+        default=[],
+        disabled=dungeon_only or disable_rules_for_guest,
+    )
+
+    st.divider()
     if st.button("Refresh Bungie Inventory Cache", use_container_width=True):
         load_user_profile_and_pools.clear()
         st.rerun()
@@ -337,6 +403,8 @@ with st.sidebar:
 config = RandomizerConfig(
     class_mode=class_mode,
     selected_class=selected_class,
+    subclass_mode=subclass_mode,
+    selected_subclass=selected_subclass,
     dungeon_only=dungeon_only,
     randomize_scope=randomize_scope,
     roll_subclass=roll_sub,
@@ -346,7 +414,13 @@ config = RandomizerConfig(
     weapon_exotic_chance=exotic_chance,
     armor_exotic_chance=exotic_chance,
     allow_double_ammo=allow_double_ammo,
+    block_used_items=block_used_items,
+    restrict_flair=restrict_flair,
+    blocked_item_names=set(blocked_items_list),
+    weapon_source=weapon_source,
+    armor_source=armor_source,
 )
+
 st.title("Destiny 2 Dungeon & Build Randomizer")
 
 
@@ -368,7 +442,9 @@ def render_fireteam_board(code: str):
             for slot in ["Kinetic", "Energy", "Power", "Helmet", "Gauntlets", "Chest", "Legs", "Class Item"]
         }
         user_sub_lock = st.session_state.get(f"{prefix}lock_subclass", False)
-        hub.sync_member_locks(code, member_id, user_locks, user_sub_lock)
+        user_class_pref = st.session_state.get(f"{prefix}class_pref", "Random")
+        user_sub_pref = st.session_state.get(f"{prefix}subclass_pref", "Random")
+        hub.sync_member_preferences(code, member_id, user_locks, user_sub_lock, user_class_pref, user_sub_pref)
 
     if member_id not in members:
         st.warning("You were removed from the Fireteam room by the host.")
@@ -451,6 +527,7 @@ def render_fireteam_board(code: str):
             with col:
                 with st.container(border=True):
                     is_this_host = mid == lobby["host_id"]
+                    is_me = mid == member_id
                     crown = "👑 " if is_this_host else ""
 
                     head_left, head_right = st.columns([3, 1])
@@ -460,23 +537,55 @@ def render_fireteam_board(code: str):
                             hub.kick_member(code, member_id, mid)
                             st.rerun()
 
-                    if not lobby["dungeon_only"]:
-                        if m_data.get("current_roll"):
-                            is_me = mid == member_id
-                            render_build_loadout(
-                                m_data["current_roll"],
-                                key_prefix=f"ft_{code}_{mid}_",
-                                allow_lock=is_me,
-                                compact=(len(members) > 1),
-                            )
-                        else:
-                            st.caption("No build rolled yet.")
+                    st.code(f"/invite {m_data['name']}", language=None)
 
+                    if is_me:
+                        p1, p2 = st.columns(2)
+                        p1.selectbox(
+                            "My Class",
+                            options=["Random", "Titan", "Hunter", "Warlock"],
+                            key=f"ft_{code}_{mid}_class_pref",
+                        )
+                        p2.selectbox(
+                            "My Subclass",
+                            options=["Random"] + SUBCLASS_ELEMENTS,
+                            key=f"ft_{code}_{mid}_subclass_pref",
+                        )
+                    else:
+                        st.caption(
+                            f"Prefs: **{m_data.get('class_pref', 'Random')}** • "
+                            f"**{m_data.get('subclass_pref', 'Random')}**"
+                        )
+
+                    if m_data.get("current_roll"):
+                        render_build_loadout(
+                            m_data["current_roll"],
+                            key_prefix=f"ft_{code}_{mid}_",
+                            allow_lock=is_me,
+                            compact=(len(members) > 1),
+                        )
+                    else:
+                        st.caption("No build rolled yet.")
 
 if active_lobby_code:
     render_fireteam_board(active_lobby_code)
     st.stop()
+
 character_pools = pools_by_rarity[min_rarity]
+
+def perform_solo_roll(keep_locks: bool = False, prev_cls: str | None = None) -> dict | None:
+    if dungeon_only:
+        return None
+    new_roll = roll_encounter(
+        config,
+        character_pools,
+        locked_items=get_locked_items() if keep_locks else None,
+        locked_subclass=get_locked_subclass() if keep_locks else None,
+        previous_class=prev_cls,
+        used_item_hashes=st.session_state.used_item_hashes,
+    )
+    st.session_state.used_item_hashes.update(extract_roll_item_hashes(new_roll))
+    return new_roll
 
 col_btn1, col_btn2, col_spacer = st.columns([2, 2, 3])
 with col_btn1:
@@ -492,7 +601,8 @@ with col_btn1:
         st.session_state.encounters = encs
         st.session_state.encounter_idx = 0
         st.session_state.all_cleared_notice = all_cleared
-        st.session_state.current_roll = roll_encounter(config, character_pools) if not dungeon_only else None
+        st.session_state.current_roll = perform_solo_roll(keep_locks=False)
+        st.rerun()
 
 with col_btn2:
     manual_dungeon = st.selectbox(
@@ -505,7 +615,8 @@ with col_btn2:
         st.session_state.dungeon_name = manual_dungeon
         st.session_state.encounters = DUNGEONS[manual_dungeon]
         st.session_state.encounter_idx = 0
-        st.session_state.current_roll = roll_encounter(config, character_pools) if not dungeon_only else None
+        st.session_state.current_roll = perform_solo_roll(keep_locks=False)
+        st.rerun()
 
 if not st.session_state.dungeon_name:
     st.info("Configure your rules in the sidebar and click **Roll New Random Dungeon** to begin.")
@@ -538,43 +649,25 @@ prev_cls = st.session_state.current_roll["class"] if st.session_state.current_ro
 with nav1:
     if st.button("Previous", disabled=(idx == 0), use_container_width=True):
         st.session_state.encounter_idx -= 1
-        if not dungeon_only:
-            st.session_state.current_roll = roll_encounter(
-                config,
-                character_pools,
-                locked_items=get_locked_items(),
-                locked_subclass=get_locked_subclass(),
-                previous_class=prev_cls,
-            )
+        st.session_state.current_roll = perform_solo_roll(keep_locks=True, prev_cls=prev_cls)
         st.rerun()
 
 with nav2:
     if not dungeon_only:
         if st.button("Reroll Build", use_container_width=True):
-            st.session_state.current_roll = roll_encounter(
-                config,
-                character_pools,
-                locked_items=get_locked_items(),
-                locked_subclass=get_locked_subclass(),
-                previous_class=prev_cls,
-            )
+            st.session_state.current_roll = perform_solo_roll(keep_locks=True, prev_cls=prev_cls)
             st.rerun()
 
 with nav3:
     is_final = idx >= len(encs) - 1
     complete_label = "Complete Final Encounter" if is_final else "✅ Complete & Next"
     if st.button(complete_label, type="primary", use_container_width=True):
-        mark_encounter_complete(d_name, encs[idx], encs, class_used=prev_cls or "N/A")
-        if not is_final:
+        mark_encounter_complete(member_id, d_name, encs[idx], encs, class_used=prev_cls or "N/A")
+        if is_final:
+            st.toast(f"🏆 {d_name} marked complete in Dungeon Checklist!")
+        else:
             st.session_state.encounter_idx += 1
-            if not dungeon_only:
-                st.session_state.current_roll = roll_encounter(
-                    config,
-                    character_pools,
-                    locked_items=get_locked_items(),
-                    locked_subclass=get_locked_subclass(),
-                    previous_class=prev_cls,
-                )
+            st.session_state.current_roll = perform_solo_roll(keep_locks=True, prev_cls=prev_cls)
         st.rerun()
 
 with nav4:

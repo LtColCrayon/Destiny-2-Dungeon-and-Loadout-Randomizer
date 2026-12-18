@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import random
 from manifest import CLASS_MAP
 
@@ -15,6 +15,8 @@ DUNGEONS = {
     "Sundered Doctrine": ["Riddle / First Encounter", "Zoetic Lockset", "Kerrev, the Erased"],
     "Equilibrium": ["First Encounter", "Second Encounter", "Dredgen Sere"],
 }
+
+SUBCLASS_ELEMENTS = ["Solar", "Void", "Arc", "Stasis", "Strand", "Prismatic"]
 
 SUBCLASSES = {
     "Titan": {
@@ -246,6 +248,8 @@ ARMOR_SLOTS = ["Helmet", "Gauntlets", "Chest", "Legs", "Class Item"]
 class RandomizerConfig:
     class_mode: str = "set"
     selected_class: str = "Hunter"
+    subclass_mode: str = "random"
+    selected_subclass: str = "Solar"
     dungeon_only: bool = False
     randomize_scope: str = "everything"
     roll_subclass: bool = True
@@ -255,6 +259,11 @@ class RandomizerConfig:
     weapon_exotic_chance: float = 0.80
     armor_exotic_chance: float = 0.80
     allow_double_ammo: bool = False
+    block_used_items: bool = False
+    restrict_flair: bool = True
+    blocked_item_names: set[str] = field(default_factory=set)
+    weapon_source: str = "both"
+    armor_source: str = "both"
 
     def active_flags(self) -> tuple[bool, bool, bool]:
         if self.dungeon_only:
@@ -266,6 +275,7 @@ class RandomizerConfig:
         if self.randomize_scope == "subclass_only":
             return (True, False, False)
         return (self.roll_subclass, self.roll_weapons, self.roll_armor)
+
 def get_owned_item_hashes(profile: dict, character_id: str) -> set[int]:
     owned = set()
     for item in profile.get("profileInventory", {}).get("data", {}).get("items", []):
@@ -309,10 +319,39 @@ def filter_pool_for_character(
 
     return filtered
 
+def _apply_item_filters(
+        items: list[dict],
+        source_mode: str,
+        restrict_flair: bool,
+        blocked_names: set[str],
+        used_hashes: set[int],
+) -> list[dict]:
+    eligible = []
+    for item in items:
+        if restrict_flair and "flair" in item.get("collectionsPath", "").lower():
+            continue
+        if blocked_names and item.get("name") in blocked_names:
+            continue
+        if used_hashes and item.get("itemHash") in used_hashes:
+            continue
+        in_vault = bool(item.get("inVaultOrInventory"))
+        if source_mode == "vault" and not in_vault:
+            continue
+        if source_mode == "collections" and in_vault:
+            continue
+        eligible.append(item)
 
-def roll_subclass(class_name: str) -> dict:
+    if not eligible and used_hashes:
+        return _apply_item_filters(items, source_mode, restrict_flair, blocked_names, set())
+
+    return eligible
+
+def roll_subclass(class_name: str, fixed_element: str | None = None) -> dict:
     class_subs = SUBCLASSES[class_name]
-    element = random.choice(list(class_subs.keys()))
+    if fixed_element and fixed_element in class_subs:
+        element = fixed_element
+    else:
+        element = random.choice(list(class_subs.keys()))
     sub_data = class_subs[element]
 
     chosen_aspects = random.sample(sub_data["Aspects"], k=2)
@@ -337,16 +376,32 @@ def roll_subclass(class_name: str) -> dict:
         "Fragments": chosen_fragments,
     }
 
-
 def _roll_group(
     slots: list[str],
     filtered_pool: dict[str, list[dict]],
     exotic_chance: float = 0.80,
     allow_double_ammo: bool = True,
     locked_items: dict[str, dict] | None = None,
+    source_mode: str = "both",
+    restrict_flair: bool = True,
+    blocked_names: set[str] | None = None,
+    used_hashes: set[int] | None = None,
 ) -> dict[str, dict]:
     locked_items = locked_items or {}
+    blocked_names = blocked_names or set()
+    used_hashes = used_hashes or set()
     rolled = {}
+
+    effective_pool = {
+        s: _apply_item_filters(
+            filtered_pool.get(s, []),
+            source_mode=source_mode,
+            restrict_flair=restrict_flair,
+            blocked_names=blocked_names,
+            used_hashes=used_hashes,
+        )
+        for s in slots
+    }
 
     locked_exotic_slot = None
     for s in slots:
@@ -361,13 +416,13 @@ def _roll_group(
     if not locked_exotic_slot and unlocked_slots and random.random() < exotic_chance:
         eligible_exotic_slots = [
             s for s in unlocked_slots
-            if any(i["rarity"] == "Exotic" for i in filtered_pool.get(s, []))
+            if any(i["rarity"] == "Exotic" for i in effective_pool.get(s, []))
         ]
         if eligible_exotic_slots:
             exotic_slot = random.choice(eligible_exotic_slots)
 
     for slot in unlocked_slots:
-        candidates = filtered_pool.get(slot, [])
+        candidates = effective_pool.get(slot, [])
         if not candidates:
             rolled[slot] = None
             continue
@@ -390,7 +445,7 @@ def _roll_group(
 
             for s in swap_order:
                 replacements = [
-                    i for i in filtered_pool.get(s, [])
+                    i for i in effective_pool.get(s, [])
                     if i.get("ammoType") == needed_ammo and (s == exotic_slot or i["rarity"] != "Exotic")
                 ]
                 if replacements:
@@ -399,13 +454,13 @@ def _roll_group(
 
     return rolled
 
-
 def roll_encounter(
     config: RandomizerConfig,
     character_pools: dict[str, dict[str, list[dict]]],
     locked_items: dict[str, dict] | None = None,
     locked_subclass: dict | None = None,
     previous_class: str | None = None,
+    used_item_hashes: set[int] | None = None,
 ) -> dict:
     available_classes = list(character_pools.keys())
     if config.class_mode == "random" or config.selected_class not in character_pools:
@@ -416,14 +471,16 @@ def roll_encounter(
     same_class = chosen_class == previous_class
     effective_locks = locked_items if (locked_items and same_class) else {}
     effective_sub = locked_subclass if (locked_subclass and same_class) else None
+    fixed_el = config.selected_subclass if config.subclass_mode == "set" else None
 
     do_subclass, do_weapons, do_armor = config.active_flags()
     pool = character_pools[chosen_class]
+    active_used = used_item_hashes if config.block_used_items else set()
 
     return {
         "class": chosen_class,
         "subclass": (
-            (effective_sub if effective_sub else roll_subclass(chosen_class))
+            (effective_sub if effective_sub else roll_subclass(chosen_class, fixed_element=fixed_el))
             if do_subclass
             else None
         ),
@@ -434,6 +491,10 @@ def roll_encounter(
                 exotic_chance=config.weapon_exotic_chance,
                 allow_double_ammo=config.allow_double_ammo,
                 locked_items=effective_locks,
+                source_mode=config.weapon_source,
+                restrict_flair=config.restrict_flair,
+                blocked_names=config.blocked_item_names,
+                used_hashes=active_used,
             )
             if do_weapons
             else None
@@ -445,12 +506,25 @@ def roll_encounter(
                 exotic_chance=config.armor_exotic_chance,
                 allow_double_ammo=True,
                 locked_items=effective_locks,
+                source_mode=config.armor_source,
+                restrict_flair=config.restrict_flair,
+                blocked_names=config.blocked_item_names,
+                used_hashes=active_used,
             )
             if do_armor
             else None
         ),
     }
 
+def extract_roll_item_hashes(roll: dict | None) -> set[int]:
+    if not roll:
+        return set()
+    hashes = set()
+    for group in ("weaponss", "armor"):
+        for item in (roll.get(group) or {}).values():
+            if item and item.get("itemHash"):
+                hashes.add(int(item["itemHash"]))
+    return hashes
 
 def roll_random_dungeon(
     exclude: str | None = None,

@@ -1,10 +1,17 @@
+from dataclasses import replace
 import random
 import string
 import threading
 import time
 import streamlit as st
-from randomizer import RandomizerConfig, roll_encounter, roll_random_dungeon
-
+import re
+from progress_tracker import mark_encounter_complete, reset_dungeon_encounters
+from randomizer import (
+    RandomizerConfig,
+    extract_roll_item_hashes,
+    roll_encounter,
+    roll_random_dungeon,
+)
 
 class FireteamHub:
     def __init__(self):
@@ -24,6 +31,18 @@ class FireteamHub:
             k: v for k, v in self.lobbies.items() if v["updated_at"] > cutoff
         }
 
+    def _default_member_entry(self, name: str, pools_by_rarity: dict) -> dict:
+        return {
+            "name": name,
+            "pools_by_rarity": pools_by_rarity,
+            "current_roll": None,
+            "locked_slots": {},
+            "lock_subclass": False,
+            "used_item_hashes": set(),
+            "class_pref": "Random",
+            "subclass_pref": "Random",
+        }
+
     def create_lobby(
         self,
         host_id: str,
@@ -35,7 +54,10 @@ class FireteamHub:
     ) -> tuple[bool, str]:
         with self.lock:
             self._cleanup_expired()
-            code = custom_code.strip().upper() if custom_code.strip() else self._generate_code()
+            if len(self.lobbies) >= 100:
+                return False, "Serverlobby limit reached. Try again later."
+            cleaned_code = re.sub(r"[^A-Z0-9_-]", "", custom_code.strip().upper())
+            code = cleaned_code if cleaned_code else self._generate_code()
             if code in self.lobbies:
                 return False, f"Room '{code}' is already active."
             
@@ -55,13 +77,7 @@ class FireteamHub:
                     "completed_dungeons": dict(progress_data.get("completed_dungeons", {})),
                 },
                 "members": {
-                    host_id: {
-                        "name": host_name,
-                        "pools_by_rarity": pools_by_rarity,
-                        "current_roll": None,
-                        "locked_slots": {},
-                        "lock_subclass": False,
-                    }
+                    host_id: self._default_member_entry(host_name, pools_by_rarity)
                 },
             }
             return True, code
@@ -80,19 +96,15 @@ class FireteamHub:
             lobby = self.lobbies.get(code)
             if not lobby:
                 return False, "Room not found or expired."
+            if lobby["password"] and lobby["password"] != password.strip():
+                return False, "Room not found or expired."
             if member_id not in lobby["members"] and len(lobby["members"]) >= 3:
                 return False, "Fireteam is full (3/3 Guardians)."
 
             if member_id in lobby["members"]:
                 lobby["members"][member_id]["pools_by_rarity"] = pools_by_rarity
             else:
-                lobby["members"][member_id] = {
-                    "name": member_name,
-                    "pools_by_rarity": pools_by_rarity,
-                    "current_roll": None,
-                    "locked_slots": {},
-                    "lock_subclass": False,
-                }
+                lobby["members"][member_id] = self._default_member_entry(member_name, pools_by_rarity)
             lobby["updated_at"] = time.time()
             return True, "Joined fireteam."
 
@@ -128,18 +140,30 @@ class FireteamHub:
             self._cleanup_expired()
             return self.lobbies.get(code.strip().upper())
 
-    def sync_member_locks(
+    def sync_member_preferences(
         self,
         code: str,
         member_id: str,
         locked_slots: dict[str, bool],
         lock_subclass: bool,
+        class_pref: str,
+        subclass_pref: str,
     ):
         with self.lock:
             lobby = self.lobbies.get(code)
             if lobby and member_id in lobby["members"]:
-                lobby["members"][member_id]["locked_slots"] = dict(locked_slots)
-                lobby["members"][member_id]["lock_subclass"] = lock_subclass
+                m = lobby["members"][member_id]
+                m["locked_slots"] = dict(locked_slots)
+                m["lock_subclass"] = lock_subclass
+                m["class_pref"] = class_pref
+                m["subclass_pref"] = subclass_pref
+
+    def reset_member_used_items(self, code: str, member_id: str):
+        with self.lock:
+            lobby = self.lobbies.get(code)
+            if lobby and member_id in lobby["members"]:
+                lobby["members"][member_id]["used_item_hashes"] = set()
+                lobby["updated_at"] = time.time()
 
     def _get_member_locked_items(self, member: dict) -> dict:
         roll = member.get("current_roll")
@@ -159,9 +183,9 @@ class FireteamHub:
             return roll.get("subclass")
         return None
 
-    def _roll_all_members(self, lobby: dict, config: RandomizerConfig, keep_locks: bool):
+    def _roll_all_members(self, lobby: dict, base_config: RandomizerConfig, keep_locks: bool):
         for member in lobby["members"].values():
-            if config.dungeon_only:
+            if base_config.dungeon_only:
                 member["current_roll"] = None
                 continue
 
@@ -169,17 +193,31 @@ class FireteamHub:
                 member["locked_slots"] = {}
                 member["lock_subclass"] = False
 
-            pools = member["pools_by_rarity"].get(config.min_rarity) or next(
+            c_pref = member.get("class_pref", "Random")
+            s_pref = member.get("subclass_pref", "Random")
+
+            member_cfg = replace(
+                base_config,
+                class_mode="random" if c_pref == "Random" else "set",
+                selected_class=c_pref if c_pref != "Random" else base_config.selected_class,
+                subclass_mode="random" if s_pref == "Random" else "set",
+                selected_subclass=s_pref if s_pref != "Random" else base_config.selected_subclass,
+            )
+
+            pools = member["pools_by_rarity"].get(member_cfg.min_rarity) or next(
                 iter(member["pools_by_rarity"].values())
             )
             prev_cls = member["current_roll"]["class"] if (keep_locks and member["current_roll"]) else None
-            member["current_roll"] = roll_encounter(
-                config,
+            new_roll = roll_encounter(
+                member_cfg,
                 pools,
                 locked_items=self._get_member_locked_items(member) if keep_locks else {},
                 locked_subclass=self._get_member_locked_subclass(member) if keep_locks else None,
                 previous_class=prev_cls,
+                used_item_hashes=member.setdefault("used_item_hashes", set()),
             )
+            member["current_roll"] = new_roll
+            member["used_item_hashes"].update(extract_roll_item_hashes(new_roll))
 
     def roll_new_dungeon(
         self,
@@ -238,37 +276,45 @@ class FireteamHub:
             if not lobby or not lobby["dungeon_name"]:
                 return
 
-            d_name = lobby["dungeon_name"]
-            encs = lobby["encounters"]
+            d_name = lobby["dungeon"]["name"]
+            encs = lobby["dungeon"]["encounters"]
             idx = lobby["encounter_idx"]
             enc_name = encs[idx]
 
-            done = lobby["progress"]["completed_encounters"].setdefault(d_name, [])
-            if enc_name not in done:
-                done.append(enc_name)
+            prog = lobby["progress"]
+            completed_enc = prog.setdefault("completed_encounters", {}).setdefault(d_name, [])
+            if enc_name not in completed_enc:
+                completed_enc.append(enc_name)
 
-            if all(e in done for e in encs):
-                lobby["progress"]["completed_dungeons"][d_name] = (
-                    lobby["progress"]["completed_dungeons"].get(d_name, 0) + 1
-                )
-                lobby["progress"]["completed_encounters"][d_name] = []
+            if all(e in completed_enc for e in encs):
+                if d_name not in prog.setdefault("completed_dungeons", []):
+                    prog["completed_dungeons"].append(d_name)
 
-            if idx < len(encs) - 1:
-                lobby["encounter_idx"] += 1
-                lobby["dungeon_only"] = config.dungeon_only
-                self._roll_all_members(lobby, config, keep_locks=True)
+            host_member = lobby["members"].get(lobby["host_id"], {})
+            host_class = (host_member.get("current_roll") or {}).get("class", "N/A")
+            updated_host_prog = mark_encounter_complete(
+                d_name, enc_name, encs, class_used=host_class
+            )
+            lobby["progress"] = updated_host_prog
 
-            lobby["updated_at"] = time.time()
+            if idx + 1 < len(encs):
+                lobby["encounter_index"] = idx + 1
+                if not lobby["dungeon_only"]:
+                    self._roll_all_members_locked(lobby, config)
+            else:
+                lobby["run_complete"] = True
+            self._touch(lobby)
 
     def reset_lobby_run_marks(self, code: str):
         with self.lock:
             lobby = self.lobbies.get(code)
-            if not lobby or not lobby["dungeon_name"]:
+            if not lobby or not lobby["dungeon"]:
                 return
-            lobby["progress"]["completed_encounters"][lobby["dungeon_name"]] = []
+            d_name = lobby["dungeon"]["name"]
+            lobby["progress"] = reset_dungeon_encounters(d_name)
             lobby["encounter_idx"] = 0
-            lobby["updated_at"] = time.time()
-
+            lobby["run_complete"] = False
+            self._touch(lobby)
 
 @st.cache_resource
 def get_fireteam_hub() -> FireteamHub:

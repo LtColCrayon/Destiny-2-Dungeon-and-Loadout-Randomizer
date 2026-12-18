@@ -31,8 +31,8 @@ def get_primary_destiny_account(access_token: str) -> tuple[int, str]:
 
 
 def fetch_profile_data(access_token: str, membership_type: int, membership_id: str) -> dict:
-    # 102: Vault, 200: Characters, 201: Character Inventory, 205: Equipped, 800: Collectibles
-    components = "102,200,201,205,800"
+    # 100: Profile, 102: Vault, 200: Characters, 201: Character Inventory, 205: Equipped, 800: Collectibles
+    components = "100,102,200,201,205,800"
     url = f"{BASE_URL}/Destiny2/{membership_type}/Profile/{membership_id}/?components={components}"
     resp = requests.get(url, headers=get_headers(access_token))
     resp.raise_for_status()

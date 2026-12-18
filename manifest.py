@@ -38,7 +38,6 @@ CLASS_MAP = {0: "Titan", 1: "Hunter", 2: "Warlock", 3: "Any"}
 
 
 def ensure_manifest_updated() -> dict[str, dict]:
-    """Checks Bungie's current Manifest version, downloads updated JSON tables if needed, and loads them."""
     os.makedirs(CACHE_DIR, exist_ok=True)
     headers = {"X-API-Key": get_api_key()}
 
@@ -81,7 +80,6 @@ def ensure_manifest_updated() -> dict[str, dict]:
 
 
 def get_collections_path(collectible_def: dict, node_defs: dict) -> str:
-    """Walks up parentNodeHashes to build the in-game Collections menu path (e.g., Weapons > Kinetic > Hand Cannons)."""
     breadcrumbs = []
     parent_hashes = collectible_def.get("parentNodeHashes", [])
 
@@ -103,7 +101,6 @@ def get_collections_path(collectible_def: dict, node_defs: dict) -> str:
 
 
 def build_pullable_gear_pool(pullable_hashes: list[int], tables: dict[str, dict]) -> dict[str, list[dict]]:
-    """Resolves pullable collectible hashes into structured gear items grouped by equipment slot."""
     col_defs = tables["DestinyCollectibleDefinition"]
     item_defs = tables["DestinyInventoryItemDefinition"]
     node_defs = tables["DestinyPresentationNodeDefinition"]
