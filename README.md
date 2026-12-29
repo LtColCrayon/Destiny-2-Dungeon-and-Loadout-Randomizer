@@ -38,9 +38,9 @@ Use the hosted version directly in your browser—supports both **Solo** runs an
 
 ## Quick Start (Windows `.exe` Release — Solo Mode)
 
-1. Download **`D2_Dungeon_Randomizer_v1.3.exe`** from the [Releases](../../releases) page.
+1. Download **`D2_Dungeon_Randomizer_v1.3.1.exe`** from the [Releases](../../releases) page.
 2. Place the `.exe` in its own dedicated folder (it will create `manifest_cache/`, `bungie_tokens.json`, and `progress_save.json` in that folder on first run).
-3. Double-click **`D2_Dungeon_Randomizer_v1.3.exe`**.
+3. Double-click **`D2_Dungeon_Randomizer_v1.3.1.exe`**.
 4. Your browser will open to Bungie.net—sign in and click **Approve**.
    * *Note:* When redirected to `https://localhost:8080/callback`, your browser may display a security warning for the local self-signed SSL certificate. Click **Advanced -> Proceed to localhost (unsafe)** once to complete authorization.
 5. Once authorized, the Streamlit interface will open automatically at `http://localhost:8501`.
@@ -49,7 +49,7 @@ Use the hosted version directly in your browser—supports both **Solo** runs an
 You can verify the integrity of your downloaded executable in PowerShell against the **SHA-256** hash listed on the Release page:
 
 ```powershell
-Get-FileHash .\D2_Dungeon_Randomizer_v1.3.exe -Algorithm SHA256
+Get-FileHash .\D2_Dungeon_Randomizer_v1.3.1.exe -Algorithm SHA256
 ```
 
 ---
@@ -62,12 +62,12 @@ To host your own shared Fireteam Sync server for teammates over the internet (e.
    ```text
    https://example.com
    ```
-2. Create a `.env` file in the same folder as `D2_Dungeon_Randomizer_v1.3.exe`:
+2. Create a `.env` file in the same folder as `D2_Dungeon_Randomizer_v1.3.1.exe`:
    ```env
    BUNGIE_WEB_MODE=1
    BUNGIE_REDIRECT_URI=https://example.com
    ```
-3. Double-click **`D2_Dungeon_Randomizer_v1.2.exe`** (or run `.\D2_Dungeon_Randomizer_v1.3.exe --web` in PowerShell). Streamlit will start in headless reverse-proxy mode on `http://127.0.0.1:8501` and isolate each teammate's OAuth session in browser memory.
+3. Double-click **`D2_Dungeon_Randomizer_v1.3.1.exe`** (or run `.\D2_Dungeon_Randomizer_v1.3.1.exe --web` in PowerShell). Streamlit will start in headless reverse-proxy mode on `http://127.0.0.1:8501` and isolate each teammate's OAuth session in browser memory.
 
 ---
 
