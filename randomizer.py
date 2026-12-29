@@ -520,7 +520,7 @@ def extract_roll_item_hashes(roll: dict | None) -> set[int]:
     if not roll:
         return set()
     hashes = set()
-    for group in ("weaponss", "armor"):
+    for group in ("weapons", "armor"):
         for item in (roll.get(group) or {}).values():
             if item and item.get("itemHash"):
                 hashes.add(int(item["itemHash"]))
