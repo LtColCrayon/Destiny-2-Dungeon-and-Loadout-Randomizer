@@ -58,7 +58,7 @@ Get-FileHash .\D2_Dungeon_Randomizer_v1.3.1.exe -Algorithm SHA256
 
 To host your own shared Fireteam Sync server for teammates over the internet (e.g., behind a reverse proxy or Cloudflare Tunnel):
 
-1. In the [Bungie.net Developer Portal](https://bungie.net), set your application's **Redirect URL** to your public HTTPS domain (including the trailing slash), such as:
+1. In the [Bungie.net Developer Portal](https://bungie.net/en/Application), set your application's **Redirect URL** to your public HTTPS domain (including the trailing slash), such as:
    ```text
    https://example.com
    ```
