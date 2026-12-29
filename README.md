@@ -75,7 +75,7 @@ To host your own shared Fireteam Sync server for teammates over the internet (e.
 
 ### Prerequisites
 * Python 3.11+
-* A registered application on the [Bungie.net Developer Portal](https://bungie.net) configured as a **Public** OAuth client with:
+* A registered application on the [Bungie.net Developer Portal](https://bungie.net/en/Application) configured as a **Public** OAuth client with:
   * **Redirect URL:** `https://localhost:8080/callback` (for local mode) or `https://your-domain/` (for web mode)
   * **Scope:** `ReadDestinyInventoryAndVault`
 
